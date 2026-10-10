@@ -9,7 +9,7 @@ export default function BlockchainStatus() {
   });
 
   const isConnected = status?.connected ?? false;
-  const network = status?.network === "localhost" ? "Local Hardhat (Persistent)" : status?.network ?? "Unknown";
+  const network = status?.network === "localhost" ? "Local Ganache (Persistent)" : status?.network ?? "Unknown";
 
   return (
     <div className="metrics" style={{ marginBottom: 20 }}>

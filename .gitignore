@@ -55,3 +55,9 @@ ray_results/
 # OS
 .DS_Store
 Thumbs.db
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+.DS_Store

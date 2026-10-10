@@ -1,9 +1,11 @@
+import { motion, useReducedMotion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../api/client";
 
 export default function TransactionLedger() {
   const [copiedTx, setCopiedTx] = useState(null);
+  const shouldReduceMotion = useReducedMotion();
 
   const { data: status } = useQuery({
     queryKey: ["blockchain-status"],
@@ -11,7 +13,7 @@ export default function TransactionLedger() {
     refetchInterval: 5000,
   });
 
-  const { data = [], isLoading, error } = useQuery({
+  const { data = [], isLoading, error, dataUpdatedAt } = useQuery({
     queryKey: ["transactions"],
     queryFn: () => api.get("/api/blockchain/transactions").then((r) => r.data),
     refetchInterval: 5000,
@@ -46,7 +48,7 @@ export default function TransactionLedger() {
       {isLoading ? (
         <div className="spinner" />
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap" role="region" aria-label="Transaction ledger records" tabIndex="0">
           <table>
             <thead>
               <tr>
@@ -76,9 +78,32 @@ export default function TransactionLedger() {
 
                 const txHash = t.tx_hash;
                 const isMock = t.is_mock || t.status === "HISTORICAL_MOCK";
+                const statusLabel = isMock
+                  ? "HISTORICAL MOCK"
+                  : t.status === "CONFIRMED"
+                    ? "CONFIRMED"
+                    : t.status === "SETTLEMENT_SUBMITTED"
+                      ? "CONFIRMATION PROCESSING"
+                      : t.status === "FAILED"
+                        ? "FAILED"
+                        : "AWAITING SETTLEMENT";
+                const statusClass = isMock
+                  ? "historical-mock"
+                  : t.status === "CONFIRMED"
+                    ? "confirmed"
+                    : t.status === "FAILED"
+                      ? "failed"
+                      : t.status === "SETTLEMENT_SUBMITTED"
+                        ? "settlement-processing"
+                        : "awaiting-settlement";
 
                 return (
-                  <tr key={t.tx_hash || t.trade_id || i}>
+                  <motion.tr
+                    key={`${t.tx_hash || t.trade_id || i}-${dataUpdatedAt}`}
+                    initial={shouldReduceMotion ? false : { opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={shouldReduceMotion ? { duration: 0 } : { duration: 0.22, delay: Math.min(i * 0.018, 0.18) }}
+                  >
                     <td><b>{tradeId}</b></td>
                     <td>
                       <div><b>{sellerName}</b></div>
@@ -93,7 +118,11 @@ export default function TransactionLedger() {
                     <td>Rs {amount}</td>
                     <td>{blockNum}</td>
                     <td>
-                      {txHash ? (
+                      {txHash ? isMock ? (
+                        <span title="Historical mock record; not a confirmed on-chain transaction.">
+                          {txHash.slice(0, 8)}…{txHash.slice(-6)}
+                        </span>
+                      ) : (
                         isAmoy ? (
                           <a
                             target="_blank"
@@ -107,7 +136,7 @@ export default function TransactionLedger() {
                           <span
                             onClick={() => copyToClipboard(txHash)}
                             style={{ cursor: "pointer", textDecoration: "underline dotted" }}
-                            title="Local Hardhat node transaction. Click to copy full hash."
+                            title="Local Ganache development-chain transaction. Click to copy full hash."
                           >
                             {txHash.slice(0, 8)}…{txHash.slice(-6)}
                           </span>
@@ -117,17 +146,9 @@ export default function TransactionLedger() {
                       )}
                     </td>
                     <td>
-                      {isMock ? (
-                        <span className="tag" style={{ background: "rgba(247,197,58,0.15)", color: "#f7c53a" }}>
-                          HISTORICAL MOCK
-                        </span>
-                      ) : (
-                        <span className="tag" style={{ background: "rgba(200,247,58,0.12)", color: "var(--accent)" }}>
-                          CONFIRMED
-                        </span>
-                      )}
+                      <span className={`tag ${statusClass}`}>{statusLabel}</span>
                     </td>
-                  </tr>
+                  </motion.tr>
                 );
               })}
               {!data.length && (

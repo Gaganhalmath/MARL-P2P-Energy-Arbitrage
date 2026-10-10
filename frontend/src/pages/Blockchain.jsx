@@ -17,6 +17,11 @@ export default function Blockchain() {
 
       <BlockchainStatus />
 
+      <p className="blockchain-demo-note" role="note">
+        <strong>LOCAL DEVELOPMENT LEDGER</strong>
+        <span>Ganache is a demo ledger, not real-money payment infrastructure. Settlements are submitted by the backend operator.</span>
+      </p>
+
       <section className="card settlement">
         <div>
           <h3 style={{ margin: "0 0 6px" }}>Pending P2P order settlement</h3>

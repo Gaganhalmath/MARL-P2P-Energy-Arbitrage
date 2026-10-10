@@ -5,9 +5,8 @@ from __future__ import annotations
 # standard library
 import asyncio
 import csv
-import json
+import logging
 import os
-import uuid
 from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -35,9 +34,11 @@ from p2p_energy_trading.constants import (
     SOLAR_AGENT_IDS,
 )
 from p2p_energy_trading.exceptions import ExperimentNotFoundError, ResourceError
+from p2p_energy_trading.trade_repository import TradeRepository
 
 # server.py lives at <repo>/src/p2p_energy_trading/server.py.
 ROOT = Path(__file__).resolve().parents[2]
+logger = logging.getLogger(__name__)
 
 
 def load_env_file(path: Path) -> None:
@@ -54,7 +55,7 @@ def load_env_file(path: Path) -> None:
 load_env_file(ROOT / ".env")
 CHECKPOINT_DIR = ROOT / os.getenv("CHECKPOINT_DIR", "checkpoints")
 DATA_PATH = ROOT / os.getenv("DATA_PATH", "kls_vdit_hourly_market.csv")
-TRADE_LEDGER_PATH = ROOT / "data" / "manual_trades.json"
+LEGACY_TRADE_LEDGER_PATH = ROOT / "data" / "manual_trades.json"
 
 
 class TrainingPayload(BaseModel):
@@ -114,14 +115,6 @@ class LiveState:
     def __init__(self) -> None:
         self.cursor = 0
         self.rows = self._load_profile()
-        self.trades = self._read_json(TRADE_LEDGER_PATH)
-
-    @staticmethod
-    def _read_json(path: Path) -> list[dict[str, Any]]:
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError):
-            return []
 
     @staticmethod
     def _load_profile() -> list[dict[str, float | str]]:
@@ -184,7 +177,7 @@ class LiveState:
             "total_p2p_volume_kwh": round(max(0, min(solar, demand)), 2),
             "grid_import_kw": net_import,
             "solar_forecast": self.forecast(),
-            "recent_trades": self.trades[-20:][::-1],
+            "recent_trades": [],
         }
 
     def forecast(self) -> list[dict[str, float | str]]:
@@ -203,41 +196,59 @@ class LiveState:
             for offset in range(min(168, len(self.rows)))
         ]
 
-    def submit_trade(self, trade: TradePayload) -> dict[str, Any]:
-        trade_record = {
-            "trade_id": f"trade_{uuid.uuid4().hex[:12]}",
-            "seller": trade.agent_id,
-            "buyer": trade.counterparty_id or COLLEGE_AGENT_ID,
-            "volume_kwh": round(trade.volume_kwh, 3),
-            "price_rs_per_kwh": round(trade.price_rs_per_kwh, 2),
-            "amount_rs": round(trade.volume_kwh * trade.price_rs_per_kwh, 2),
-            "status": "COMPLETED",
-            "created_at": datetime.now(UTC).isoformat(),
-        }
-        self.trades.append(trade_record)
-        TRADE_LEDGER_PATH.parent.mkdir(parents=True, exist_ok=True)
-        TRADE_LEDGER_PATH.write_text(
-            json.dumps(self.trades, indent=2), encoding="utf-8"
-        )
-        return trade_record
-
-
 manager = ConnectionManager()
 live_state = LiveState()
 experiment_api = P2PExperimentAPI(ROOT / "experiments")
 blockchain = BlockchainService(
     artifact_path=ROOT / "blockchain" / "artifacts" / "EnergyTrading.json"
 )
+trade_repository: TradeRepository | None = None
+
+
+def get_trade_repository() -> TradeRepository:
+    if trade_repository is None:
+        raise RuntimeError("Trade repository has not been initialized.")
+    return trade_repository
+
+
+def live_snapshot(advance: bool = False) -> dict[str, Any]:
+    snapshot = live_state.snapshot(advance=advance)
+    snapshot["recent_trades"] = get_trade_repository().recent_trades(20)
+    return snapshot
+
+
+def publish_from_worker(
+    loop: asyncio.AbstractEventLoop, payload: dict[str, Any]
+) -> None:
+    future = asyncio.run_coroutine_threadsafe(manager.broadcast(payload), loop)
+    try:
+        future.result(timeout=5)
+    except Exception:
+        logger.warning(
+            "Could not immediately broadcast a trade event; polling remains active."
+        )
 
 
 async def broadcast_live_state() -> None:
     while True:
-        await manager.broadcast(live_state.snapshot())
+        snapshot = await asyncio.to_thread(live_snapshot, True)
+        await manager.broadcast(snapshot)
         await asyncio.sleep(2)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    global trade_repository
+    trade_repository = TradeRepository()
+    await asyncio.to_thread(trade_repository.initialize, LEGACY_TRADE_LEDGER_PATH)
+    if blockchain.configured:
+        try:
+            chain_trades = await asyncio.to_thread(blockchain.get_trades)
+            await asyncio.to_thread(
+                trade_repository.reconcile_confirmed_chain_trades, chain_trades
+            )
+        except Exception:
+            logger.exception("Could not reconcile imported trades against the local chain.")
     task = asyncio.create_task(broadcast_live_state())
     yield
     task.cancel()
@@ -346,19 +357,28 @@ def checkpoints() -> list[dict[str, str]]:
 
 
 @app.get("/api/grid/state")
-def grid_state() -> dict[str, Any]:
-    return live_state.snapshot(advance=False)
+async def grid_state() -> dict[str, Any]:
+    return await asyncio.to_thread(live_snapshot)
 
 
 @app.post("/api/trade", status_code=201)
-def submit_trade(payload: TradePayload) -> dict[str, Any]:
-    return live_state.submit_trade(payload)
+async def submit_trade(payload: TradePayload) -> dict[str, Any]:
+    trade = await asyncio.to_thread(
+        get_trade_repository().create_trade,
+        payload.agent_id,
+        payload.counterparty_id or COLLEGE_AGENT_ID,
+        payload.volume_kwh,
+        payload.price_rs_per_kwh,
+    )
+    await manager.broadcast({"event": "trade_created", "trade": trade})
+    return trade
 
 
 @app.post("/api/blockchain/settle", status_code=201)
-def settle_trades() -> dict[str, Any]:
-    pending = [trade for trade in live_state.trades if not trade.get("tx_hash")]
-    if not pending:
+async def settle_trades() -> dict[str, Any]:
+    repository = get_trade_repository()
+    has_unsettled = await asyncio.to_thread(repository.has_unsettled)
+    if not has_unsettled:
         return {"settled": 0, "transactions": []}
     if not blockchain.configured:
         raise HTTPException(
@@ -368,27 +388,70 @@ def settle_trades() -> dict[str, Any]:
                 "variables and contract artifact are configured."
             ),
         )
+    pending = await asyncio.to_thread(repository.claim_unsettled)
+    if not pending:
+        return {"settled": 0, "transactions": []}
+    await manager.broadcast({"event": "settlement_started", "trades": pending})
     transactions = []
-    try:
-        for trade in pending:
-            tx_hash = blockchain.settle_trade(
+    loop = asyncio.get_running_loop()
+    for trade in pending:
+        trade_id = trade["trade_id"]
+        attempt_id = trade["settlement_attempt_id"]
+
+        def on_submitted(
+            tx_hash: str,
+            *,
+            current_trade_id: str = trade_id,
+            current_attempt_id: str = attempt_id,
+        ) -> None:
+            persisted = repository.mark_submitted(
+                current_trade_id, current_attempt_id, tx_hash
+            )
+            publish_from_worker(
+                loop, {"event": "transaction_hash_recorded", "trade": persisted}
+            )
+
+        def on_confirmed(
+            tx_hash: str,
+            block_number: int | None,
+            *,
+            current_trade_id: str = trade_id,
+            current_attempt_id: str = attempt_id,
+        ) -> None:
+            persisted = repository.mark_confirmed(
+                current_trade_id, current_attempt_id, block_number
+            )
+            publish_from_worker(
+                loop, {"event": "settlement_confirmed", "trade": persisted}
+            )
+
+        try:
+            tx_hash = await asyncio.to_thread(
+                blockchain.settle_trade,
                 blockchain.resolve_party(trade["seller"]),
                 blockchain.resolve_party(trade["buyer"]),
                 round(trade["volume_kwh"] * 1000),
                 round(trade["price_rs_per_kwh"] * 100),
+                on_submitted=on_submitted,
+                on_confirmed=on_confirmed,
             )
-            trade["tx_hash"] = tx_hash
-            trade["status"] = "SETTLEMENT_SUBMITTED"
-            transactions.append({"trade_id": trade["trade_id"], "tx_hash": tx_hash})
-        TRADE_LEDGER_PATH.write_text(
-            json.dumps(live_state.trades, indent=2), encoding="utf-8"
-        )
-    except BlockchainUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502, detail=f"Settlement transaction failed: {exc}"
-        ) from exc
+        except BlockchainUnavailable as exc:
+            failed = await asyncio.to_thread(
+                repository.mark_failed, trade_id, attempt_id, str(exc)
+            )
+            if failed:
+                await manager.broadcast({"event": "settlement_failed", "trade": failed})
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except Exception as exc:
+            failed = await asyncio.to_thread(
+                repository.mark_failed, trade_id, attempt_id, str(exc)
+            )
+            if failed:
+                await manager.broadcast({"event": "settlement_failed", "trade": failed})
+            raise HTTPException(
+                status_code=502, detail=f"Settlement transaction failed: {exc}"
+            ) from exc
+        transactions.append({"trade_id": trade_id, "tx_hash": tx_hash})
     return {"settled": len(transactions), "transactions": transactions}
 
 
@@ -399,34 +462,62 @@ def blockchain_status() -> dict[str, Any]:
 
 @app.get("/api/blockchain/transactions")
 def blockchain_transactions() -> list[dict[str, Any]]:
+    repository = get_trade_repository()
+    stored_trades = repository.all_trades()
+    chain_trades: list[dict[str, Any]] = []
     if blockchain.configured:
         try:
-            trades = blockchain.get_trades()
-            if trades:
-                return trades[-50:][::-1]
+            chain_trades = blockchain.get_trades()
         except BlockchainUnavailable:
             pass
         except Exception:
             pass
 
-    # Clearly label fallback records as HISTORICAL_MOCK / DEMO_DATA
-    fallback_trades: list[dict[str, Any]] = []
-    for trade in live_state.trades:
-        if trade.get("tx_hash"):
-            t = dict(trade)
-            t["is_mock"] = True
-            t["status"] = "HISTORICAL_MOCK"
-            t["seller_name"] = t.get("seller", "")
-            t["buyer_name"] = t.get("buyer", "")
-            fallback_trades.append(t)
-    return fallback_trades[-50:][::-1]
+    chain_by_hash = {
+        trade["tx_hash"]: trade
+        for trade in chain_trades
+        if trade.get("tx_hash")
+    }
+    stored_hashes: set[str] = set()
+    result: list[dict[str, Any]] = []
+    for stored in stored_trades:
+        tx_hash = stored.get("tx_hash")
+        chain_trade = chain_by_hash.get(tx_hash) if tx_hash else None
+        if chain_trade:
+            merged = {**chain_trade, **stored}
+            merged.update(
+                status=(
+                    "CONFIRMED"
+                    if chain_trade.get("settled")
+                    else chain_trade.get("status")
+                ),
+                is_mock=False,
+                seller_name=stored["seller"],
+                buyer_name=stored["buyer"],
+                block_number=(
+                    stored.get("block_number") or chain_trade.get("block_number")
+                ),
+            )
+            result.append(merged)
+            stored_hashes.add(tx_hash)
+        else:
+            stored["seller_name"] = stored["seller"]
+            stored["buyer_name"] = stored["buyer"]
+            stored["energy_kwh"] = stored["volume_kwh"]
+            stored["price_rs"] = stored["price_rs_per_kwh"]
+            result.append(stored)
+
+    result.extend(
+        trade for trade in chain_trades if trade.get("tx_hash") not in stored_hashes
+    )
+    return result[:50]
 
 
 @app.websocket("/ws/live")
 async def live_websocket(websocket: WebSocket) -> None:
     await manager.connect(websocket)
     try:
-        await websocket.send_json(live_state.snapshot(advance=False))
+        await websocket.send_json(await asyncio.to_thread(live_snapshot))
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:

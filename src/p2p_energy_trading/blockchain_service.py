@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -221,7 +222,14 @@ class BlockchainService:
         return self._web3.to_hex(tx_hash)
 
     def settle_trade(
-        self, seller: str, buyer: str, energy_wh: int, price_paisa: int
+        self,
+        seller: str,
+        buyer: str,
+        energy_wh: int,
+        price_paisa: int,
+        *,
+        on_submitted: Callable[[str], None] | None = None,
+        on_confirmed: Callable[[str, int | None], None] | None = None,
     ) -> str:
         """Submit an idempotent settlement transaction and return its confirmed transaction hash."""
         self._connect()
@@ -270,9 +278,21 @@ class BlockchainService:
         )
         signed = self.account.sign_transaction(transaction)
         raw_tx = self._web3.eth.send_raw_transaction(signed.raw_transaction)
+        tx_hash_hex = self._web3.to_hex(raw_tx)
+        if on_submitted:
+            on_submitted(tx_hash_hex)
         receipt = self._web3.eth.wait_for_transaction_receipt(raw_tx, timeout=15)
-        
-        tx_hash_hex = self._web3.to_hex(receipt.transactionHash)
+        if receipt.get("status", 1) != 1:
+            raise BlockchainUnavailable(
+                f"Settlement transaction reverted: {tx_hash_hex}"
+            )
+        block_number = (
+            int(receipt["blockNumber"])
+            if receipt.get("blockNumber") is not None
+            else None
+        )
+        if on_confirmed:
+            on_confirmed(tx_hash_hex, block_number)
         return tx_hash_hex
 
     def get_trades(self) -> list[dict[str, Any]]:

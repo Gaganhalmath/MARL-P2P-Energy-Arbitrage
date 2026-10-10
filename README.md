@@ -62,17 +62,70 @@ Contract addresses and block heights are tracked permanently in:
 ### 5. Running the Application Stack
 
 ```bash
-# Terminal 1: Persistent Blockchain Node
+# Terminal 1: Persistent local development ledger
 npm run blockchain:start
 
-# Terminal 2: Production Frontend Build & FastAPI Server
+# Terminal 2: Build the frontend and serve it from FastAPI
 npm run frontend:build
-python -m uvicorn p2p_energy_trading.server:app --port 8000
+set -a
+source .env
+set +a
+PYTHONPATH=src python -m uvicorn p2p_energy_trading.server:app --host 0.0.0.0 --port 8000
 ```
 
-Open **`http://localhost:8000`** in your browser to interact with the full production React terminal.
+For the safe same-Wi-Fi, multi-device setup, follow **Cross-device LAN demo** below. The frontend uses relative API/WebSocket URLs, so all devices share the host's FastAPI URL.
 
 *(For frontend development with hot-reload, run `npm run frontend:dev` and open `http://localhost:5173`)*.
+
+### Cross-device LAN demo
+
+This is a local development demo only. Ganache is a development ledger, not real-money payment infrastructure; settlements continue to use the configured backend operator account, not MetaMask. Use a trusted private Wi-Fi network. Do not port-forward or expose FastAPI, PostgreSQL, or Ganache to the public internet.
+
+1. Configure PostgreSQL on the host. The API creates its schema at startup and imports existing `data/manual_trades.json` rows once by trade ID; it never writes new trades to that JSON file. Set `DATABASE_URL` in the ignored `.env` file. Keep any real database password out of tracked files.
+
+   ```bash
+   cp .env.example .env
+   # Set DATABASE_URL in .env for your local PostgreSQL account.
+   ```
+
+   For an already-running local PostgreSQL service, create a dedicated database and set a URL appropriate to that service, for example `postgresql://solarxchange:YOUR_LOCAL_PASSWORD@127.0.0.1:5432/solarxchange`.
+
+   If Docker is available, a persistent local volume can be used. The database port is bound to loopback only:
+
+   ```bash
+   docker volume create solarxchange-pgdata
+   docker run -d --name solarxchange-postgres \
+     -p 127.0.0.1:5432:5432 \
+     -e POSTGRES_DB=solarxchange \
+     -e POSTGRES_USER=solarxchange \
+     -e POSTGRES_PASSWORD=CHOOSE_A_LOCAL_PASSWORD \
+     -v solarxchange-pgdata:/var/lib/postgresql/data \
+     postgres:16
+   ```
+
+   Put the matching URL in `.env` locally. `.env.example` contains a placeholder only; replace it locally and never commit the value.
+
+2. Start the existing persistent Ganache node on the host with `npm run blockchain:start`. Keep its RPC bound to `127.0.0.1:8545`; LAN clients do not need direct RPC access. The deployment metadata is already reused on normal starts. Only run `npm run blockchain:init` for a deliberate first deployment to a genuinely empty chain.
+
+3. Build and serve the same-origin frontend/API from one FastAPI process:
+
+   ```bash
+   npm run frontend:build
+   set -a
+   source .env
+   set +a
+   PYTHONPATH=src python -m uvicorn p2p_energy_trading.server:app --host 0.0.0.0 --port 8000
+   ```
+
+   Allow inbound TCP port `8000` only on the host's private Wi-Fi/LAN firewall profile. Do not open ports `5432` or `8545` to the LAN.
+
+4. Find the host's private LAN address. On macOS, try `ipconfig getifaddr en0` (or `en1` if that is the Wi-Fi interface); on Linux, use `hostname -I`. From another device on the same Wi-Fi, open `http://HOST_LAN_IP:8000`, replacing `HOST_LAN_IP` with that private address. Do not use `localhost` or `127.0.0.1` on the second device.
+
+5. Verify shared activity with two browsers/devices:
+   - Device A opens Marketplace and places a trade.
+   - Device B sees the trade via the WebSocket event, or within the polling fallback interval.
+   - Device A submits settlement from the Settlement page.
+   - Device B sees the same persisted status and transaction hash; `CONFIRMED` is shown only after the backend receives the chain receipt. Historical mock entries remain labeled separately.
 
 ### 6. Running Verification Tests
 

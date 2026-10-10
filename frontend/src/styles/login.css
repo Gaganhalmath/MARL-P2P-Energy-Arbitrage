@@ -1,0 +1,107 @@
+.login-page {
+  --login-lime: #bbf36a;
+  --login-muted: #929d92;
+  position: relative;
+  display: grid;
+  min-height: 100vh;
+  min-height: 100svh;
+  place-items: center;
+  overflow: hidden;
+  padding: 28px 18px;
+  isolation: isolate;
+  color: #e8eee7;
+  background: radial-gradient(ellipse at 50% 46%, #263522 0, #111813 48%, #0b100d 100%);
+}
+
+.login-network { position: absolute; z-index: -1; inset: 0; overflow: hidden; pointer-events: none; }
+.network-grid {
+  position: absolute;
+  inset: -30%;
+  opacity: .5;
+  background-image: linear-gradient(#bbf36a0c 1px, transparent 1px), linear-gradient(90deg, #bbf36a0c 1px, transparent 1px);
+  background-size: 58px 58px;
+  transform: perspective(760px) rotateX(58deg) scale(1.2) translateY(15%);
+  mask-image: linear-gradient(transparent, #000 25%, #000 75%, transparent);
+}
+.network-routes { position: absolute; inset: 0; opacity: .7; }
+.network-routes i { position: absolute; display: block; height: 1px; transform-origin: left; background: linear-gradient(90deg, transparent, #bbf36a55, transparent); animation: route-current 4s ease-in-out infinite; }
+.network-routes i:nth-child(1) { top: 27%; left: 0; width: 44%; transform: rotate(13deg); }
+.network-routes i:nth-child(2) { top: 69%; left: 2%; width: 47%; transform: rotate(-14deg); animation-delay: -1s; }
+.network-routes i:nth-child(3) { top: 19%; right: 0; width: 42%; transform: rotate(166deg); animation-delay: -2s; }
+.network-routes i:nth-child(4) { top: 78%; right: 0; width: 45%; transform: rotate(195deg); animation-delay: -3s; }
+.network-routes i:nth-child(5) { top: 49%; left: 0; width: 100%; opacity: .35; }
+.solar-node { position: absolute; top: 50%; left: 50%; width: min(70vw, 620px); aspect-ratio: 1; border: 1px solid #bbf36a12; border-radius: 50%; transform: translate(-50%, -50%); }
+.solar-node::before, .solar-node::after { position: absolute; inset: 12%; border: 1px solid #bbf36a0e; border-radius: 50%; content: ""; }
+.solar-node::after { inset: 27%; }
+.solar-node i, .solar-node b, .solar-node span { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: var(--login-lime); box-shadow: 0 0 14px #bbf36acc; animation: node-pulse 3s ease-in-out infinite; }
+.solar-node i { top: 12%; left: 28%; }
+.solar-node b { top: 66%; right: 13%; animation-delay: 1s; }
+.solar-node span { bottom: 10%; left: 42%; animation-delay: 2s; }
+
+.login-card {
+  width: min(100%, 428px);
+  padding: 36px 38px 29px;
+  border: 1px solid #cfe2c726;
+  border-radius: 8px;
+  background: linear-gradient(150deg, #161f19f7, #0d1410f7);
+  box-shadow: 0 28px 90px #0006, 0 0 50px #82be4b10;
+  backdrop-filter: blur(18px);
+}
+.login-brand { display: flex; align-items: baseline; gap: 10px; padding-bottom: 23px; border-bottom: 1px solid #cfe2c71a; }
+.login-brand-name { color: #f3f6f0; font-size: 16px; font-weight: 800; letter-spacing: .08em; }
+.login-brand-name span { color: var(--login-lime); }
+.login-brand-caption, .login-eyebrow, .demo-access-label { color: var(--login-muted); font-size: 9px; font-weight: 700; letter-spacing: .12em; }
+.login-heading-block { padding: 27px 0 23px; }
+.login-eyebrow { margin: 0 0 10px; color: var(--login-lime); }
+.login-heading-block h1 { max-width: 330px; margin: 0; color: #f0f4ed; font-size: 25px; font-weight: 600; line-height: 1.3; }
+.login-form { display: grid; gap: 17px; }
+.login-field { display: grid; gap: 8px; }
+.login-field label { color: #bdc7bb; font-size: 12px; font-weight: 600; }
+.login-field input { width: 100%; height: 46px; padding: 0 13px; border: 1px solid #d3e4cc2b; border-radius: 4px; outline: 0; color: #e8eee7; background: #050a077a; font: inherit; font-size: 14px; transition: border-color 140ms, box-shadow 140ms; }
+.login-field input:focus-visible { border-color: var(--login-lime); box-shadow: 0 0 0 3px #bbf36a26; }
+.login-password-field { position: relative; }
+.login-password-field input { padding-right: 48px; }
+.password-visibility { position: absolute; top: 3px; right: 3px; display: grid; width: 40px; height: 40px; place-items: center; border: 0; border-radius: 3px; color: var(--login-muted); background: transparent; cursor: pointer; }
+.password-visibility:hover { color: var(--login-lime); }
+.password-visibility:focus-visible, .login-submit:focus-visible { outline: 2px solid var(--login-lime); outline-offset: 3px; }
+.login-error { margin: -3px 0 0; padding: 9px 11px; border-left: 2px solid #f28e72; color: #ffc2ae; background: #f28e7217; font-size: 12px; line-height: 1.45; }
+.login-submit { display: flex; min-height: 48px; align-items: center; justify-content: center; gap: 10px; margin-top: 2px; border: 1px solid var(--login-lime); border-radius: 4px; color: #10160d; background: var(--login-lime); font: inherit; font-size: 13px; font-weight: 750; cursor: pointer; transition: background 140ms, transform 140ms; }
+.login-submit:hover:not(:disabled) { background: #d0fb8d; transform: translateY(-1px); }
+.login-submit:disabled { cursor: wait; opacity: .8; }
+.login-spinner { animation: login-spin 800ms linear infinite; }
+.login-demo-details { margin-top: 23px; padding-top: 17px; border-top: 1px solid #cfe2c71a; text-align: center; }
+.demo-access-label { margin: 0 0 8px; color: #e0ae6e; font-size: 9px; }
+.login-demo-details p:last-child { margin: 0; color: var(--login-muted); font-size: 11px; }
+.login-demo-details code { color: #d7e1d2; font: inherit; }
+
+.topbar-actions { display: flex; align-items: center; gap: 12px; }
+.topbar-logout {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid rgba(207, 226, 199, 0.18);
+  border-radius: 4px;
+  color: #bdc7bb;
+  background: transparent;
+  cursor: pointer;
+}
+.topbar-logout:hover { border-color: var(--login-lime); color: var(--login-lime); }
+.topbar-logout:focus-visible { outline: 2px solid var(--login-lime); outline-offset: 3px; }
+
+@keyframes route-current { 0%, 100% { opacity: .25; } 50% { opacity: .8; } }
+@keyframes node-pulse { 0%, 100% { opacity: .55; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.25); } }
+@keyframes login-spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 480px) {
+  .login-page { padding: 18px 16px; }
+  .login-card { padding: 28px 23px 23px; }
+  .login-heading-block h1 { font-size: 23px; }
+  .solar-node { width: 112vw; }
+  .network-grid { background-size: 46px 46px; }
+}
+@media (max-width: 360px) { .login-card { padding-right: 19px; padding-left: 19px; } .login-heading-block h1 { font-size: 21px; } }
+@media (prefers-reduced-motion: reduce) {
+  .network-routes i, .solar-node i, .solar-node b, .solar-node span, .login-spinner { animation: none; }
+  .login-submit, .login-field input { transition: none; }
+}
